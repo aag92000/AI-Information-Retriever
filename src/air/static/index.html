@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Information Retriever</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e3e2dc; --accent:#2f5d8a; --warn:#9a5b00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --card:#1f1f1d; --ink:#ecebe6; --muted:#9b9a93; --line:#32312d; --accent:#7fb0e0; --warn:#e0a45a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 120px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  .turn { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .q { font-weight: 600; margin-bottom: 8px; }
+  .ref { color: var(--accent); font-size: 12px; vertical-align: super; margin-left: 2px; cursor: pointer; }
+  .note { color: var(--muted); font-style: italic; }
+  .sources { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; font-size: 14px; }
+  .src { margin: 8px 0; } .src b { color: var(--accent); }
+  .quote { color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; margin-top: 3px; }
+  .notfound { color: var(--warn); }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  form { position: fixed; bottom: 0; left: 0; right: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 12px; }
+  .row { max-width: 820px; margin: 0 auto; display: flex; gap: 8px; }
+  input { flex: 1; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  details { margin-top: 8px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Information Retriever</h1>
+  <div class="sub" id="sub">Answers come only from your indexed documents, with page and section for every statement.</div>
+  <div id="log"></div>
+</main>
+<form id="f">
+  <div class="row">
+    <input id="q" placeholder="Ask a question about your documents…" autocomplete="off" autofocus>
+    <button id="b">Ask</button>
+  </div>
+</form>
+<script>
+const log = document.getElementById('log'), f = document.getElementById('f'), q = document.getElementById('q'), b = document.getElementById('b');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+fetch('/api/sources').then(r => r.json()).then(s => {
+  document.getElementById('sub').textContent = `${s.length} source(s) indexed. Answers come only from these documents, with page and section for every statement.`;
+}).catch(() => {});
+
+function render(d) {
+  if (d.error) return `<div class="notfound">Error: ${esc(d.error)}</div>`;
+  if (!d.found) return `<div class="notfound">${esc(d.answer)}</div>`;
+  let html = '<div>' + d.sentences.map(s => s.refs.length
+      ? esc(s.text) + s.refs.map(r => `<span class="ref">[${r}]</span>`).join('')
+      : `<span class="note">${esc(s.text)}</span>`).join(' ') + '</div>';
+  html += '<div class="sources">' + d.sources.map(s =>
+    `<div class="src"><b>[${s.n}]</b> ${esc(s.label)}${s.type === 'web' ? ` — <a href="${esc(s.uri)}" target="_blank" rel="noopener">open</a>` : ''}
+     <div class="quote">“${esc(s.quote)}”</div></div>`).join('') + '</div>';
+  if (d.removed.length) html += `<details><summary>${d.removed.length} statement(s) removed as unverifiable</summary>` +
+    d.removed.map(r => `<div>• ${esc(r.text)} <i>(${esc(r.reason)})</i></div>`).join('') + '</details>';
+  const t = d.timings || {};
+  html += `<div class="meta">${esc(d.model)} · retrieve ${t.retrieve_s ?? 0}s · generate ${t.generate_s ?? 0}s · verify ${t.verify_s ?? 0}s</div>`;
+  return html;
+}
+
+f.addEventListener('submit', async e => {
+  e.preventDefault();
+  const question = q.value.trim(); if (!question) return;
+  const turn = document.createElement('div'); turn.className = 'turn';
+  turn.innerHTML = `<div class="q">${esc(question)}</div><div class="a note">Searching your documents…</div>`;
+  log.appendChild(turn); turn.scrollIntoView({behavior: 'smooth'});
+  q.value = ''; b.disabled = true;
+  try {
+    const r = await fetch('/api/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question})});
+    turn.querySelector('.a').outerHTML = render(await r.json());
+  } catch (err) {
+    turn.querySelector('.a').outerHTML = `<div class="notfound">Error: ${esc(err)}</div>`;
+  }
+  b.disabled = false; q.focus(); turn.scrollIntoView({behavior: 'smooth'});
+});
+</script>
+</body>
+</html>

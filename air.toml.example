@@ -1,0 +1,19 @@
+# AI Information Retriever settings. Copy to air.toml and edit.
+
+ollama_url = "http://localhost:11434"
+chat_model = "llama3.2:3b"        # try "qwen2.5:3b" or, with more RAM, "llama3.1:8b"
+embed_model = "nomic-embed-text"  # changing this requires: air ingest <paths> --force
+num_ctx = 4096
+temperature = 0.0
+
+data_dir = "data"
+
+chunk_chars = 900
+chunk_overlap = 150
+
+top_k = 5
+candidate_k = 20
+min_dense_score = 0.45            # evidence gate; lower if good questions get "not found"
+
+min_support = 0.5                 # share of a sentence's words that must be in its cited source
+llm_verify = false                # true = extra LLM check per sentence (slower)
