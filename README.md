@@ -4,6 +4,9 @@ Ask questions about your own PDFs, Word documents, PowerPoint decks and web page
 answers that come **only** from that material, with the **source, page (or slide) and
 section** for every statement. Runs entirely on your laptop with [Ollama](https://ollama.com).
 
+📐 **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): requirements, logical, system and
+functional architecture (with diagrams), and failure modes and mitigations.
+
 ```
 You> What clamping force does the parking brake apply?
 
