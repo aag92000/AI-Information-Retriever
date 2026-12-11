@@ -39,11 +39,13 @@ def serve(agent: Agent, host: str = "127.0.0.1", port: int = 8765) -> None:
                 return self._send(404, b"not found", "text/plain")
             try:
                 n = int(self.headers.get("Content-Length", 0))
-                q = json.loads(self.rfile.read(n) or b"{}").get("question", "").strip()
+                body = json.loads(self.rfile.read(n) or b"{}")
+                q = body.get("question", "").strip()
+                broad = body.get("broad")  # true / false / null (auto)
                 if not q:
                     return self._json(400, {"error": "empty question"})
                 with lock:
-                    ans = agent.ask(q)
+                    ans = agent.ask(q, broad=broad if isinstance(broad, bool) else None)
                 self._json(200, to_dict(ans))
             except Exception as e:
                 self._json(500, {"error": str(e)})

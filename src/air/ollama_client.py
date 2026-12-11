@@ -66,12 +66,12 @@ class OllamaClient:
 
     # -- chat ----------------------------------------------------------------
     def chat(self, messages: list[dict], schema: Optional[dict] = None,
-             num_predict: int = 700) -> str:
+             num_predict: int = 700, num_ctx: Optional[int] = None) -> str:
         payload: dict[str, Any] = {
             "model": self.chat_model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": self.temperature, "num_ctx": self.num_ctx,
+            "options": {"temperature": self.temperature, "num_ctx": num_ctx or self.num_ctx,
                         "num_predict": num_predict, "seed": 7},
         }
         if schema is not None:
@@ -79,13 +79,14 @@ class OllamaClient:
         data = self._post("/api/chat", payload)
         return data["message"]["content"]
 
-    def chat_json(self, messages: list[dict], schema: dict, num_predict: int = 700) -> dict:
-        raw = self.chat(messages, schema=schema, num_predict=num_predict)
+    def chat_json(self, messages: list[dict], schema: dict, num_predict: int = 700,
+                  num_ctx: Optional[int] = None) -> dict:
+        raw = self.chat(messages, schema=schema, num_predict=num_predict, num_ctx=num_ctx)
         try:
             return json.loads(raw)
         except json.JSONDecodeError:
             # one retry with an explicit nudge
             raw = self.chat(messages + [{"role": "assistant", "content": raw},
                                         {"role": "user", "content": "That was not valid JSON. Reply again with valid JSON only."}],
-                            schema=schema, num_predict=num_predict)
+                            schema=schema, num_predict=num_predict, num_ctx=num_ctx)
             return json.loads(raw)

@@ -60,6 +60,15 @@ air serve --host 0.0.0.0    # also reachable from a tablet on your Wi-Fi
 air remove project_plan.docx
 ```
 
+**Questions across several documents** ("How do the standards treat data quality?",
+"Compare PAS 8800 and UL 4600 on monitoring") are detected automatically and answered in
+*broad* mode: the best passages are taken from **each** document and the answer covers
+each one by name. Force it with `air ask "..." --broad` (or `--focused`), `/broad` in
+`air chat`, or the selector in the web UI. Naming one document ("What does UL 4600
+require ...") searches only that document. Broad answers take longer on CPU (larger prompt).
+
+To compare both modes on your own questions: `python scripts/compare_modes.py [questions.txt]`.
+
 Re-running `air ingest` on a folder only re-indexes files that changed.
 
 ## Configuration
@@ -74,6 +83,8 @@ Copy `air.toml.example` to `air.toml` and edit, or set environment variables suc
 | `min_dense_score` | 0.45 | Evidence-gate threshold; lower it if relevant questions get "not found" |
 | `min_support` | 0.5 | How much of a sentence must be found in its cited text; lower = more permissive |
 | `llm_verify` | false | Extra LLM check per sentence (`--strict`) |
+| `broad_mode` | auto | `auto` detects cross-document questions; `always` / `never` |
+| `broad_per_source`, `broad_max_excerpts` | 2, 8 | Excerpts per document and in total for broad questions; lower `broad_max_excerpts` for speed |
 
 ## Citation formats
 

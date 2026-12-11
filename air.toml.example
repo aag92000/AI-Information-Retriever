@@ -15,5 +15,11 @@ top_k = 5
 candidate_k = 20
 min_dense_score = 0.45            # evidence gate; lower if good questions get "not found"
 
+broad_mode = "auto"               # auto | always | never  (cross-document questions)
+broad_per_source = 2              # excerpts taken from each relevant document
+broad_max_excerpts = 8            # lower to 6 for faster broad answers on CPU
+broad_num_ctx = 6144
+broad_max_sentences = 10
+
 min_support = 0.5                 # share of a sentence's words that must be in its cited source
 llm_verify = false                # true = extra LLM check per sentence (slower)

@@ -116,6 +116,27 @@ class Store:
         self._cache = (chunks, mat, bm25)
         return self._cache
 
+    def dense_scores(self, qvec: list[float]) -> np.ndarray:
+        """Cosine similarity of the query to every chunk."""
+        _, mat, _ = self._load()
+        if mat.shape[0] == 0:
+            return np.zeros(0, dtype=np.float32)
+        q = np.asarray(qvec, dtype=np.float32)
+        return mat @ (q / (np.linalg.norm(q) + 1e-9))
+
+    def lexical_scores(self, query: str) -> np.ndarray:
+        """BM25 score of the query for every chunk."""
+        chunks, _, bm25 = self._load()
+        toks = tokenize(query)
+        if not chunks or bm25 is None or not toks:
+            return np.zeros(len(chunks), dtype=np.float32)
+        return np.asarray(bm25.get_scores(toks), dtype=np.float32)
+
+    def source_ids(self) -> np.ndarray:
+        """source_id of every chunk, aligned with the score arrays."""
+        chunks = self._load()[0]
+        return np.array([c.location.source_id for c in chunks])
+
     def dense_search(self, qvec: list[float], k: int) -> list[tuple[int, float]]:
         chunks, mat, _ = self._load()
         if not chunks:

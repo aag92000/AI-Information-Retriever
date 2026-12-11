@@ -78,9 +78,9 @@ flowchart LR
 | RAG stage | What happens here | Blocks (§3.1) | Added beyond basic RAG |
 |-----------|-------------------|---------------|------------------------|
 | Indexing | Documents are split into location-tagged chunks, embedded and stored | Loaders, Chunker, Ollama client, Index store | Page/section captured per chunk; chunks never cross pages or sections |
-| **R**etrieve | The question is embedded and matched against the index by meaning and by exact words | Retriever | Hybrid (semantic + BM25) with rank fusion; follow-up questions borrow the previous question |
+| **R**etrieve | The question is embedded and matched against the index by meaning and by exact words | Retriever | Hybrid (semantic + BM25) with rank fusion; **focused** or **broad** (per-document) mode, §4.2; documents named in the question restrict the search; follow-up questions borrow the previous question |
 | (gate) | Stop if nothing relevant was found | Evidence gate | Not part of basic RAG: removes the "answer anyway" failure |
-| **A**ugment | Retrieved excerpts are tagged `[S1]…[S5]` with their location and inserted into the prompt with grounding rules | Prompt builder | Location label inside the prompt; strict no-outside-knowledge rules |
+| **A**ugment | Retrieved excerpts are tagged `[S1]…[Sn]` with their location and inserted into the prompt with grounding rules | Prompt builder | Location label inside the prompt; strict no-outside-knowledge rules; in broad mode excerpts are grouped by document with rules to cover each document |
 | **G**enerate | The LLM writes the answer from the excerpts only | Generator, Ollama server | JSON schema forces a citation list on every sentence |
 | (verify) | Each sentence is checked against the text it cites | Verifier | Not part of basic RAG: removes or re-attributes unsupported sentences |
 | Present | Answer and numbered sources with quotes | Renderer, Interfaces | Best-matching quote per source for quick checking |
@@ -129,17 +129,17 @@ flowchart TB
 | Block | RAG stage | Code | Function | Input → Output |
 |-------|-----------|------|----------|----------------|
 | **Interfaces** (CLI, web UI) | Present | `cli.py`, `web.py`, `static/index.html` | Take your question and commands (`ingest`, `ask`, `chat`, `serve`, `doctor`) and show the answer with its sources. The web UI can be opened from a tablet on the same Wi-Fi. | Typed question → displayed answer |
-| **Agent orchestrator** | All | `agent.py` | Runs the pipeline in order: ingest → retrieve → gate → generate → verify → collect sources. Skips unchanged files, expands short follow-up questions with the previous question, refuses to mix embedding models, records timings. | Question → `Answer` object |
+| **Agent orchestrator** | All | `agent.py` | Runs the pipeline in order: ingest → retrieve → gate → generate → verify → collect sources. Decides focused vs broad mode and spots documents named in the question ("UL 4600", "AMLAS"). Skips unchanged files, expands short follow-up questions with the previous question, refuses to mix embedding models, records timings. | Question → `Answer` object |
 | **Configuration** | All | `config.py`, `air.toml` | Holds models, chunk size, top-k and thresholds; overridable by `air.toml` or `AIR_*` environment variables. | File / env → settings |
 | **Loaders** | Indexing | `loaders/` (`pdf`, `docx_loader`, `pptx_loader`, `web`, `text`) | Read each format and attach a location to every piece of text: page or slide, and section path. PDFs: bookmarks, clause numbers or styled headings; strips running headers and draft line numbers. | File / URL → `Block[]` (text, page, section) |
 | **Chunker** | Indexing | `chunking.py` | Merges and splits blocks into ~900-character chunks with overlap, on sentence boundaries, never across a page or section. | `Block[]` → `Chunk[]` with one `Location` each |
 | **Ollama client** | Indexing, Retrieve, Generate | `ollama_client.py` | Talks to the local Ollama server: embeddings (`/api/embed`, with nomic task prefixes) and chat (`/api/chat` with JSON-schema output). Gives clear errors if Ollama is not running or a model is missing. | Text → vectors; messages → JSON |
 | **Index store** | Indexing, Retrieve | `store.py` | Keeps sources, chunks, locations and vectors in one SQLite file; serves cosine-similarity and BM25 keyword search from memory. | Chunks + vectors → `data/index.sqlite`; query → ranked chunk ids |
-| **Retriever** | Retrieve | `retriever.py` | Runs semantic and keyword search (top 20 each) and fuses them with Reciprocal Rank Fusion; keeps the top 5. | Question → `RetrievedChunk[]` with scores |
+| **Retriever** | Retrieve | `retriever.py` | Runs semantic and keyword search (top 20 each) and fuses them with Reciprocal Rank Fusion. Focused mode keeps the top 5 overall; broad mode keeps the top 2 from each relevant document (up to 8) and reports documents with nothing relevant. Can be restricted to named documents. | Question → `RetrievedChunk[]` with scores |
 | **Evidence gate** | Before Augment | `retriever.py` (`has_evidence`) | Answers "not found" without calling the LLM when no excerpt is close enough by meaning or by keywords. | Retrieved chunks → go / stop |
-| **Prompt builder** | Augment | `generator.py` (`build_context`, `SYSTEM_PROMPT`) | Tags each excerpt `[S1]…[S5]` with its location label and wraps them in the grounding rules. | Chunks + question → prompt |
+| **Prompt builder** | Augment | `generator.py` (`build_context`, `SYSTEM_PROMPT`, `BROAD_RULES`) | Tags each excerpt `[S1]…[Sn]` with its location label and wraps them in the grounding rules. In broad mode, groups excerpts under a heading per document and adds rules: cover each document by name, then compare only where excerpts from each document support it. | Chunks + question → prompt |
 | **Generator** | Generate | `generator.py` (`generate`) | Calls the chat model with a JSON schema so every sentence comes back with the excerpt tags it used; parses tags the model put inline. | Prompt → `Claim[]` (sentence + citations) |
-| **Verifier** | After Generate | `verifier.py` | Checks each sentence against the text it cites: valid tag, every number present, enough content words present. Corrects a wrong citation or removes the sentence; optional second LLM check (`--strict`). | `Claim[]` → kept and removed claims |
+| **Verifier** | After Generate | `verifier.py` | Checks each sentence against the text it cites (plus that excerpt's document name and section): valid tag, every number present, enough content words present. Corrects a wrong citation (to one excerpt, or a pair for comparisons) or removes the sentence; optional second LLM check (`--strict`). | `Claim[]` → kept and removed claims |
 | **Renderer** | Present | `render.py` | Numbers the cited sources `[1]`, `[2]`…, picks the best-matching quote from each excerpt, lists removed statements, and formats text (CLI) or JSON (web UI). | `Answer` → text / JSON |
 | **Ollama server** (external) | Indexing, Retrieve, Generate | Ollama app on the laptop | Runs `nomic-embed-text` for embeddings and `llama3.2:3b` for answers, locally. | HTTP requests → vectors / text |
 
@@ -170,8 +170,26 @@ flowchart TB
 
 ### 4.2 Retrieval (F5)
 Semantic top-20 (cosine) and keyword top-20 (BM25 over section + text) are fused with
-Reciprocal Rank Fusion; the top 5 go forward. Keyword search catches exact identifiers
-(clause numbers, requirement IDs, part numbers) that embeddings blur.
+Reciprocal Rank Fusion. Keyword search catches exact identifiers (clause numbers,
+requirement IDs, part numbers) that embeddings blur.
+
+Two modes, chosen per question (`broad_mode = "auto"`), or forced with `--broad` /
+`--focused`, `/broad` in chat, or the selector in the web UI:
+
+| Mode | Used when | What is retrieved | Prompt |
+|------|-----------|-------------------|--------|
+| Focused | A specific question ("what does clause 8.5.2 require?") | Top 5 excerpts overall | ~1,500 tokens, up to 6 sentences |
+| Broad | The question spans documents: words such as *standards, documents, compare, across, differ, both*, or two or more documents named | Up to 2 relevant excerpts **from each document**, taken best-document-first, up to 8 | ~3,000 tokens grouped by document, up to 10 sentences, context 6,144 |
+
+Why broad mode exists: with one global top 5, a cross-standard question is answered from
+whichever document is largest or repeats the question's wording most. Measured on the
+five-document index (PAS 8800, TR 5469, TS 22440, UL 4600, AMLAS), keyword search put
+all top-5 excerpts for "monitoring after deployment" in PAS 8800 and all of them for
+"safety case" in AMLAS; UL 4600's post-deployment clause did not reach the top 20.
+
+**Named documents.** If the question names a document (by a number such as 8800, 4600,
+5469 or 22440, or an acronym such as AMLAS), only that document is searched; two or more
+named documents trigger broad mode over just those documents.
 
 ### 4.3 Evidence gate (F6)
 If no excerpt passes a minimum semantic similarity and none has a meaningful keyword
@@ -219,6 +237,8 @@ excerpt so you can check it at a glance. Web sources include the URL.
 | Word files without page markers | Warning; section-only citations; export to PDF for page numbers |
 | Stale index after a document changes | Fingerprint check re-indexes changed files on next `air ingest` |
 | Embedding model changed | Agent refuses to mix vector spaces and asks for `--force` re-ingest |
+| Cross-document question answered from one document | Broad mode: per-document retrieval, grouped prompt, "no relevant passages in …" note |
+| Correct sentence removed because it names its standard ("PAS 8800 requires …") | Verifier evidence includes the document name and section; generic comparison words ignored |
 
 ## 6. Limits and possible extensions
 
@@ -235,7 +255,8 @@ Ordered by expected benefit for standards documents on a CPU-only laptop.
 | Evaluation set: 20–30 questions with the expected clause/page | Lets every other change be measured (retrieval hit-rate, citation precision) instead of judged by feel | New `eval/` script using the Agent | None at run time |
 | Re-ranker: score the top 20 against the question before keeping 5 | Better top-5 for long, similar-sounding clauses | Retriever | Medium (one small model call per candidate, or the LLM in batch) |
 | Neighbour expansion: add the chunk before/after a hit | Requirements split across chunks arrive whole | Retriever / Prompt builder | Low (bigger prompt) |
-| Collections and filters (e.g. only ISO PAS 8800) | Ask one standard at a time; avoids mixing similar clauses from different standards | Index store, Retriever, Interfaces | Low |
+| Collections and filters (e.g. only ISO PAS 8800) | Partly done: naming a document in the question restricts the search. Still to add: saved collections (e.g. "automotive") | Index store, Retriever, Interfaces | Low |
+| Map-reduce for very broad questions | Summarise each document separately, then combine, so more than 2 excerpts per document can be used | Agent orchestrator, Generator | High (one LLM call per document) |
 | Query rewriting / multi-query | Finds clauses that use different words from the question | Agent orchestrator | Medium (one extra LLM call) |
 | Clause-number lookup ("what does 8.5.2 say?") | Exact clause retrieval without relying on similarity | Retriever (section index) | Low |
 | OCR for scanned pages | Makes image-only pages citable | Loaders | High at ingest only |

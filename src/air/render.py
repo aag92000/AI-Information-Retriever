@@ -40,7 +40,13 @@ def to_dict(ans: Answer) -> dict:
         "sentences": sentences, "sources": sources,
         "removed": [{"text": c.text, "reason": c.note} for c in ans.dropped_claims],
         "model": ans.model, "timings": ans.timings,
+        "mode": ans.mode, "searched": ans.searched,
+        "not_covered": [_short(n) for n in ans.not_covered],
     }
+
+
+def _short(name: str) -> str:
+    return name.rsplit(".", 1)[0]
 
 
 def to_text(ans: Answer, show_removed: bool = False) -> str:
@@ -58,6 +64,15 @@ def to_text(ans: Answer, show_removed: bool = False) -> str:
             lines.append(f"    \"{s['quote']}\"")
             if s["type"] == "web":
                 lines.append(f"    {s['uri']}")
+    if d["mode"] == "broad" or d["not_covered"]:
+        lines.append("")
+        n = len(d["searched"])
+        lines.append(f"(Cross-document question: searched {n} document(s) separately."
+                     if d["mode"] == "broad" else "(Searched only the document(s) named in the question.")
+        if d["not_covered"]:
+            lines.append(" No relevant passages in: " + "; ".join(d["not_covered"]) + ")")
+        else:
+            lines[-1] += ")"
     if d["removed"]:
         lines.append("")
         lines.append(f"({len(d['removed'])} statement(s) removed because they could not be verified against the sources"

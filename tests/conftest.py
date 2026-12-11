@@ -31,11 +31,12 @@ class FakeOllama:
             out.append(v.tolist())
         return out
 
-    def chat_json(self, messages, schema, num_predict=700):
+    def chat_json(self, messages, schema, num_predict=700, num_ctx=None):
+        self.last_messages = messages
         self.calls += 1
         user = messages[-1]["content"]
         q = user.split("Question:", 1)[-1].split("\n")[0].strip()
-        excerpts = dict(re.findall(r"\[(S\d+)\] \([^)]*\)\n(.*?)(?=\n\n\[S\d+\]|\n\n---)", user, re.S))
+        excerpts = dict(re.findall(r"\[(S\d+)\] \([^\n]*\)\n(.*?)(?=\n\n\[S\d+\]|\n\n===|\n\n---)", user, re.S))
         return self.responder(q, excerpts)
 
     def installed_models(self):

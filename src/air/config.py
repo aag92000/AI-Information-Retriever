@@ -34,6 +34,13 @@ class Config:
     min_dense_score: float = 0.45            # below this the evidence is "weak"
     rrf_k: int = 60
 
+    # --- Broad (cross-document) questions ----------------------------------
+    broad_mode: str = "auto"                 # auto | always | never
+    broad_per_source: int = 2                # excerpts taken from each relevant document
+    broad_max_excerpts: int = 8              # cap on excerpts in the prompt
+    broad_num_ctx: int = 6144                # larger context for the larger prompt
+    broad_max_sentences: int = 10
+
     # --- Grounding / verification ----------------------------------------
     min_support: float = 0.5                 # lexical support needed per claim
     llm_verify: bool = False                 # second LLM pass (slower, stricter)

@@ -73,3 +73,6 @@ class Answer:
     dropped_claims: list[Claim] = field(default_factory=list)
     model: str = ""
     timings: dict = field(default_factory=dict)
+    mode: str = "focused"                                  # focused | broad
+    searched: list[str] = field(default_factory=list)      # documents searched (broad mode / named)
+    not_covered: list[str] = field(default_factory=list)   # searched but nothing relevant found

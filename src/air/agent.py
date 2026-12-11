@@ -17,6 +17,12 @@ from .store import Store
 from .verifier import verify
 
 _FOLLOW_UP = re.compile(r"\b(it|its|this|that|these|those|they|them|he|she|above|previous)\b", re.I)
+# Signals that a question spans several documents rather than one clause.
+_BROAD = re.compile(
+    r"\b(standards|documents|sources|frameworks|guidelines|compare[ds]?|comparison|comparing|across|"
+    r"differ(s|ence|ences|ent)?|similar(ity|ities|ly)?|in common|both|versus|vs\.?|overall|"
+    r"landscape|consensus|gaps? between|which (standard|document)s?)\b", re.I)
+_NAME_TOKEN = re.compile(r"\d{3,}|\b[A-Z]{4,}\b")
 
 
 class Agent:
@@ -61,8 +67,27 @@ class Agent:
                 report["failed"] += 1
         return report
 
+    # --------------------------------------------------------------- routing
+    def named_sources(self, question: str) -> set[str]:
+        """Documents the question names, e.g. 'PAS 8800', 'UL 4600', 'AMLAS', 'TR 5469'."""
+        q = question.upper().replace(" ", "")
+        hits: set[str] = set()
+        for src in self.store.sources():
+            stem = src["name"].rsplit(".", 1)[0]
+            for tok in set(_NAME_TOKEN.findall(stem)):
+                if tok.upper() in q and tok not in {"PDF", "DOCX", "FILE", "WORD", "DRAFT"}:
+                    hits.add(src["source_id"])
+        return hits
+
+    def is_broad(self, question: str, named: set[str]) -> bool:
+        if self.cfg.broad_mode == "always":
+            return True
+        if self.cfg.broad_mode == "never" or len(self.store.sources()) < 2:
+            return False
+        return len(named) >= 2 or (not named and bool(_BROAD.search(question)))
+
     # --------------------------------------------------------------------- ask
-    def ask(self, question: str) -> Answer:
+    def ask(self, question: str, broad: bool | None = None) -> Answer:
         question = question.strip()
         timings: dict[str, float] = {}
         models = self.store.embed_models()
@@ -75,16 +100,30 @@ class Agent:
         if self._last_question and len(question.split()) <= 10 and _FOLLOW_UP.search(question):
             query = f"{self._last_question} {question}"
 
+        named = self.named_sources(question)
+        wide = self.is_broad(question, named) if broad is None else broad
+        names = {s["source_id"]: s["name"] for s in self.store.sources()}
+
         t = time.time()
-        hits = self.retriever.retrieve(query)
+        searched: list[str] = [names[s] for s in named]
+        not_covered: list[str] = []
+        if wide:
+            r = self.retriever.retrieve_broad(query, named or None)
+            hits, searched, not_covered = r.hits, r.searched, r.not_covered
+        else:
+            hits = self.retriever.retrieve(query, named or None)
         timings["retrieve_s"] = round(time.time() - t, 2)
+        mode = "broad" if wide else "focused"
 
         if not self.retriever.has_evidence(hits):
             self._last_question = question
-            return Answer(question, [], [], found=False, model=self.client.chat_model, timings=timings)
+            return Answer(question, [], [], found=False, model=self.client.chat_model, timings=timings,
+                          mode=mode, searched=searched, not_covered=not_covered)
 
         t = time.time()
-        claims = generate(self.client, question, hits)
+        claims = generate(self.client, question, hits, broad=wide,
+                          max_sentences=self.cfg.broad_max_sentences if wide else 6,
+                          num_ctx=self.cfg.broad_num_ctx if wide else None)
         timings["generate_s"] = round(time.time() - t, 2)
 
         t = time.time()
@@ -97,7 +136,7 @@ class Agent:
         found = any(c.citations for c in kept)
         self._last_question = question
         return Answer(question, kept if found else [], sources if found else [], found, dropped,
-                      self.client.chat_model, timings)
+                      self.client.chat_model, timings, mode, searched, not_covered)
 
     def sources(self) -> list[dict]:
         return self.store.sources()
