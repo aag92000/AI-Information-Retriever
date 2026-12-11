@@ -5,6 +5,10 @@ PowerPoint, web pages, text) using Ollama. The design goal is **traceability ove
 fluency**: every statement shown to the user must be traceable to a source, page/slide
 and section, and anything that cannot be traced is withheld.
 
+Architecturally it is a **Retrieval-Augmented Generation (RAG)** system (§2.1) with two
+guards added around the standard RAG loop: an **evidence gate** before generation and a
+**verifier** after it. Each building block is described in §3.1.
+
 ## 1. Requirements
 
 | ID | Requirement | How it is met |
@@ -46,6 +50,41 @@ and travels with the text through every stage. The model never has to "remember"
 something came from; it only has to say which tagged excerpt it used, and that claim is
 then checked.
 
+### 2.1 RAG pipeline
+
+RAG means the model answers from passages **retrieved from your documents at question
+time**, not from what it memorised in training. The model is never retrained: "teaching"
+it a new document means indexing that document so it can be retrieved.
+
+```mermaid
+flowchart LR
+    subgraph OFF["Indexing (offline, once per document)"]
+        direction TB
+        L[Loaders] --> C[Chunker] --> E[Embed<br/>nomic-embed-text] --> I[(Index)]
+    end
+    subgraph ON["Answering (online, every question)"]
+        direction TB
+        Q[Question] --> R["<b>R</b>etrieve<br/>hybrid search, top 5"]
+        R --> GATE{Evidence gate}
+        GATE -- weak --> NF[Not found]
+        GATE -- ok --> A["<b>A</b>ugment<br/>prompt = rules + tagged excerpts S1..S5"]
+        A --> G["<b>G</b>enerate<br/>llama3.2:3b, JSON with citations"]
+        G --> V[Verify claims<br/>against cited excerpts]
+        V --> OUT[Answer + sources]
+    end
+    I --> R
+```
+
+| RAG stage | What happens here | Blocks (§3.1) | Added beyond basic RAG |
+|-----------|-------------------|---------------|------------------------|
+| Indexing | Documents are split into location-tagged chunks, embedded and stored | Loaders, Chunker, Ollama client, Index store | Page/section captured per chunk; chunks never cross pages or sections |
+| **R**etrieve | The question is embedded and matched against the index by meaning and by exact words | Retriever | Hybrid (semantic + BM25) with rank fusion; follow-up questions borrow the previous question |
+| (gate) | Stop if nothing relevant was found | Evidence gate | Not part of basic RAG: removes the "answer anyway" failure |
+| **A**ugment | Retrieved excerpts are tagged `[S1]…[S5]` with their location and inserted into the prompt with grounding rules | Prompt builder | Location label inside the prompt; strict no-outside-knowledge rules |
+| **G**enerate | The LLM writes the answer from the excerpts only | Generator, Ollama server | JSON schema forces a citation list on every sentence |
+| (verify) | Each sentence is checked against the text it cites | Verifier | Not part of basic RAG: removes or re-attributes unsupported sentences |
+| Present | Answer and numbered sources with quotes | Renderer, Interfaces | Best-matching quote per source for quick checking |
+
 ## 3. System architecture
 
 How the components are deployed on the laptop.
@@ -85,7 +124,26 @@ flowchart TB
     AG --> DB
 ```
 
-### Technology choices
+### 3.1 Building blocks
+
+| Block | RAG stage | Code | Function | Input → Output |
+|-------|-----------|------|----------|----------------|
+| **Interfaces** (CLI, web UI) | Present | `cli.py`, `web.py`, `static/index.html` | Take your question and commands (`ingest`, `ask`, `chat`, `serve`, `doctor`) and show the answer with its sources. The web UI can be opened from a tablet on the same Wi-Fi. | Typed question → displayed answer |
+| **Agent orchestrator** | All | `agent.py` | Runs the pipeline in order: ingest → retrieve → gate → generate → verify → collect sources. Skips unchanged files, expands short follow-up questions with the previous question, refuses to mix embedding models, records timings. | Question → `Answer` object |
+| **Configuration** | All | `config.py`, `air.toml` | Holds models, chunk size, top-k and thresholds; overridable by `air.toml` or `AIR_*` environment variables. | File / env → settings |
+| **Loaders** | Indexing | `loaders/` (`pdf`, `docx_loader`, `pptx_loader`, `web`, `text`) | Read each format and attach a location to every piece of text: page or slide, and section path. PDFs: bookmarks, clause numbers or styled headings; strips running headers and draft line numbers. | File / URL → `Block[]` (text, page, section) |
+| **Chunker** | Indexing | `chunking.py` | Merges and splits blocks into ~900-character chunks with overlap, on sentence boundaries, never across a page or section. | `Block[]` → `Chunk[]` with one `Location` each |
+| **Ollama client** | Indexing, Retrieve, Generate | `ollama_client.py` | Talks to the local Ollama server: embeddings (`/api/embed`, with nomic task prefixes) and chat (`/api/chat` with JSON-schema output). Gives clear errors if Ollama is not running or a model is missing. | Text → vectors; messages → JSON |
+| **Index store** | Indexing, Retrieve | `store.py` | Keeps sources, chunks, locations and vectors in one SQLite file; serves cosine-similarity and BM25 keyword search from memory. | Chunks + vectors → `data/index.sqlite`; query → ranked chunk ids |
+| **Retriever** | Retrieve | `retriever.py` | Runs semantic and keyword search (top 20 each) and fuses them with Reciprocal Rank Fusion; keeps the top 5. | Question → `RetrievedChunk[]` with scores |
+| **Evidence gate** | Before Augment | `retriever.py` (`has_evidence`) | Answers "not found" without calling the LLM when no excerpt is close enough by meaning or by keywords. | Retrieved chunks → go / stop |
+| **Prompt builder** | Augment | `generator.py` (`build_context`, `SYSTEM_PROMPT`) | Tags each excerpt `[S1]…[S5]` with its location label and wraps them in the grounding rules. | Chunks + question → prompt |
+| **Generator** | Generate | `generator.py` (`generate`) | Calls the chat model with a JSON schema so every sentence comes back with the excerpt tags it used; parses tags the model put inline. | Prompt → `Claim[]` (sentence + citations) |
+| **Verifier** | After Generate | `verifier.py` | Checks each sentence against the text it cites: valid tag, every number present, enough content words present. Corrects a wrong citation or removes the sentence; optional second LLM check (`--strict`). | `Claim[]` → kept and removed claims |
+| **Renderer** | Present | `render.py` | Numbers the cited sources `[1]`, `[2]`…, picks the best-matching quote from each excerpt, lists removed statements, and formats text (CLI) or JSON (web UI). | `Answer` → text / JSON |
+| **Ollama server** (external) | Indexing, Retrieve, Generate | Ollama app on the laptop | Runs `nomic-embed-text` for embeddings and `llama3.2:3b` for answers, locally. | HTTP requests → vectors / text |
+
+### 3.2 Technology choices
 
 | Concern | Choice | Why |
 |---------|--------|-----|
@@ -167,5 +225,18 @@ excerpt so you can check it at a glance. Web sources include the URL.
 * The lexical verifier is conservative: a correct but heavily paraphrased sentence can be
   removed. Raise recall with `min_support` (lower) or use `--strict` with a lower threshold.
 * Images, charts and diagrams inside documents are not read (text only).
-* Extensions: OCR pipeline; a cross-encoder re-ranker; per-folder collections; streaming
-  answers; evaluation set with expected citations (precision/recall of citations).
+
+### 6.1 Ways to strengthen the RAG
+
+Ordered by expected benefit for standards documents on a CPU-only laptop.
+
+| Upgrade | What it improves | Block it changes | Cost on CPU |
+|---------|------------------|------------------|-------------|
+| Evaluation set: 20–30 questions with the expected clause/page | Lets every other change be measured (retrieval hit-rate, citation precision) instead of judged by feel | New `eval/` script using the Agent | None at run time |
+| Re-ranker: score the top 20 against the question before keeping 5 | Better top-5 for long, similar-sounding clauses | Retriever | Medium (one small model call per candidate, or the LLM in batch) |
+| Neighbour expansion: add the chunk before/after a hit | Requirements split across chunks arrive whole | Retriever / Prompt builder | Low (bigger prompt) |
+| Collections and filters (e.g. only ISO PAS 8800) | Ask one standard at a time; avoids mixing similar clauses from different standards | Index store, Retriever, Interfaces | Low |
+| Query rewriting / multi-query | Finds clauses that use different words from the question | Agent orchestrator | Medium (one extra LLM call) |
+| Clause-number lookup ("what does 8.5.2 say?") | Exact clause retrieval without relying on similarity | Retriever (section index) | Low |
+| OCR for scanned pages | Makes image-only pages citable | Loaders | High at ingest only |
+| Streaming answer | Text appears as it is generated (feels faster) | Generator, Interfaces | None |
