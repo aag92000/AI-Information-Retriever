@@ -10,7 +10,7 @@ from .chunking import chunk_source
 from .config import Config
 from .generator import generate
 from .loaders import is_url, iter_targets, load_source
-from .models import Answer
+from .models import Answer, is_front_matter, name_tokens
 from .ollama_client import OllamaClient
 from .retriever import Retriever
 from .store import Store
@@ -22,7 +22,7 @@ _BROAD = re.compile(
     r"\b(standards|documents|sources|frameworks|guidelines|compare[ds]?|comparison|comparing|across|"
     r"differ(s|ence|ences|ent)?|similar(ity|ities|ly)?|in common|both|versus|vs\.?|overall|"
     r"landscape|consensus|gaps? between|which (standard|document)s?)\b", re.I)
-_NAME_TOKEN = re.compile(r"\d{3,}|\b[A-Z]{4,}\b")
+
 
 
 class Agent:
@@ -73,9 +73,8 @@ class Agent:
         q = question.upper().replace(" ", "")
         hits: set[str] = set()
         for src in self.store.sources():
-            stem = src["name"].rsplit(".", 1)[0] + " " + src["display"]
-            for tok in set(_NAME_TOKEN.findall(stem)):
-                if tok.upper() in q and tok not in {"PDF", "DOCX", "FILE", "WORD", "DRAFT"}:
+            for tok in name_tokens(src["name"].rsplit(".", 1)[0] + " " + src["display"]):
+                if tok in q:
                     hits.add(src["source_id"])
         return hits
 
@@ -140,7 +139,9 @@ class Agent:
         if wide:
             for h in hits:
                 sid = h.chunk.location.source_id
-                if sid not in used_docs and all(u.chunk.location.source_id != sid for u in unused):
+                if (sid not in used_docs and not is_front_matter(h.chunk.location.section, h.chunk.location.page,
+                                                                 h.chunk.location.source_type)
+                        and all(u.chunk.location.source_id != sid for u in unused)):
                     unused.append(h)
         self._last_question = question
         return Answer(question, kept if found else [], sources if found else [], found, dropped,

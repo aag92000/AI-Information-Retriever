@@ -4,12 +4,15 @@ Usage (from the repository folder, with the venv active and Ollama running):
 
     python scripts/compare_modes.py                      # built-in cross-standard questions
     python scripts/compare_modes.py questions.txt        # one question per line
+    python scripts/compare_modes.py --strict             # add the LLM check of every sentence
+    python scripts/compare_modes.py --model qwen2.5:3b   # try another Ollama model
 
 Writes a Markdown report to data/compare-<date-time>.md and prints a summary:
 documents cited, sentences kept / removed, and time per answer for each mode.
 """
 from __future__ import annotations
 
+import argparse
 import sys
 import time
 from pathlib import Path
@@ -17,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from air.agent import Agent  # noqa: E402
+from air.config import Config  # noqa: E402
 from air.render import to_dict  # noqa: E402
 
 DEFAULT_QUESTIONS = [
@@ -29,13 +33,23 @@ DEFAULT_QUESTIONS = [
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="Compare focused vs broad answers.")
+    ap.add_argument("questions", nargs="?", help="text file, one question per line")
+    ap.add_argument("--strict", action="store_true", help="extra LLM check of every sentence")
+    ap.add_argument("--model", help="chat model to use, e.g. qwen2.5:3b")
+    args = ap.parse_args()
     questions = DEFAULT_QUESTIONS
-    if len(sys.argv) > 1:
-        questions = [q.strip() for q in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if q.strip()]
+    if args.questions:
+        questions = [q.strip() for q in Path(args.questions).read_text(encoding="utf-8").splitlines() if q.strip()]
 
-    agent = Agent()
+    cfg = Config.load()
+    cfg.llm_verify = cfg.llm_verify or args.strict
+    if args.model:
+        cfg.chat_model = args.model
+    agent = Agent(cfg)
     out = [f"# Focused vs broad comparison ({time.strftime('%Y-%m-%d %H:%M')})",
-           f"Model: {agent.client.chat_model}; documents indexed: {len(agent.sources())}", ""]
+           f"Model: {agent.client.chat_model}; strict check: {cfg.llm_verify}; "
+           f"documents indexed: {len(agent.sources())}", ""]
     print(f"{len(questions)} questions x 2 modes on {agent.client.chat_model}. This takes a while on CPU.\n")
 
     for q in questions:

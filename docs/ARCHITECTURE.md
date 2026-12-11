@@ -243,6 +243,10 @@ excerpt so you can check it at a glance. Web sources include the URL.
 | Model skips a document it was given | "Also relevant, not used in this answer" list with location and quote |
 | Tags like "(S2)", empty "( )" or the standard's own reference numbers ([7]) in the answer | Removed from the model output; reference numbers stripped from excerpts before prompting |
 | Unverified claim attached to a "not covered" note ("…do not say X, but they do require Y") | Notes containing a contrast word are verified like any other sentence |
+| Sentence names one standard but cites another as well, or cites the wrong one | Attribution check: a sentence opening with a document's name must be supported by that document's excerpts; extra citations are trimmed, unsupported ones removed |
+| The same point stated twice | Near-duplicate sentences are merged (citations combined) |
+| Scope, Introduction, abbreviations or cover pages chosen as a document's "best" passage | Front matter is down-weighted in retrieval and left out of the "also relevant" list |
+| Paraphrase that overstates the clause passes the word-overlap check | Known limit of the lexical verifier; use `--strict` (LLM entailment check) for high-stakes answers |
 
 ## 6. Limits and possible extensions
 

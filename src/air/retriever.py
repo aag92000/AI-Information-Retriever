@@ -17,7 +17,9 @@ from typing import Optional
 import numpy as np
 
 from .config import Config
-from .models import RetrievedChunk
+from .models import RetrievedChunk, is_front_matter
+
+FRONT_MATTER_WEIGHT = 0.4
 from .ollama_client import OllamaClient
 from .store import Store
 
@@ -48,6 +50,12 @@ class Retriever:
         by_lex = [i for i in idx[np.argsort(-lex[idx])][:k] if lex[i] > 0]
         for rank, i in enumerate(by_lex):
             fused[int(i)] = fused.get(int(i), 0.0) + 1.0 / (rrf + rank + 1)
+        # Scope / Introduction / abbreviations pages match broad wording but rarely answer anything:
+        # they only win when nothing more substantive in the document is relevant.
+        for i in fused:
+            loc = self.store.chunk_at(i).location
+            if is_front_matter(loc.section, loc.page, loc.source_type):
+                fused[i] *= FRONT_MATTER_WEIGHT
         ranked = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)
         return [RetrievedChunk(self.store.chunk_at(i), s, float(dense[i]), float(lex[i])) for i, s in ranked]
 

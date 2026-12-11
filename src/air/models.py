@@ -9,6 +9,38 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+import re
+from typing import Optional
+
+_NAME_TOKEN = re.compile(r"\d{3,}|\b[A-Z]{4,}\b")
+_FRONT_MATTER = re.compile(
+    r"^(\d+\s+)?(foreword|introduction|scope|normative references|abbreviat\w*( terms)?|"
+    r"symbols and abbreviat\w*|bibliography|references|contents|table of contents|"
+    r"using this document|working draft|key changes)\b", re.I)
+
+
+def name_tokens(name: str) -> set[str]:
+    """Identifying tokens of a document name: numbers ('8800', '4600') and acronyms ('AMLAS')."""
+    return {t.upper() for t in _NAME_TOKEN.findall(name) if t.upper() not in {"PDF", "DOCX", "FILE", "WORD", "DRAFT"}}
+
+
+_CLAUSE_START = re.compile(r"^(\d+|[A-Z])(\.\d+)*\s|^(annex|appendix|stage|activity)\b", re.I)
+
+
+def is_front_matter(section: str, page: Optional[int] = None, source_type: str = "") -> bool:
+    """Scope, Introduction, Foreword, abbreviations, bibliography, cover sheets, text before
+    the first heading: these match a broad question's words without saying anything
+    substantive about it."""
+    if any(_FRONT_MATTER.match(part.strip()) for part in section.split(">")):
+        return True
+    if source_type in ("pdf", "docx"):
+        if not section.strip():
+            return True                                   # before the first heading
+        if page is not None and page <= 3 and not _CLAUSE_START.match(section.strip()):
+            return True                                   # cover sheet / committee header
+    return False
+
+
 _EXTS = (".pdf", ".docx", ".pptx", ".md", ".markdown", ".txt", ".html", ".htm")
 
 

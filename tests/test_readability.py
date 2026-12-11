@@ -70,3 +70,37 @@ def test_broad_answer_grouped_and_unused_listed(tmp_path, make_agent, fake):
     assert d["groups"] == [{"document": "ALPHA 1111 guide", "sentences": d["sentences"]}]
     assert "(S1)" not in d["answer"] and d["answer"].startswith("ALPHA 1111 guide: ")
     assert [a["label"].split(",")[0] for a in d["also_relevant"]] == ["BETA 2222 standard.md"]
+
+
+def test_attribution_trims_over_citing_and_rejects_misattribution():
+    ul = _hit("S1", "Post-deployment changes to machine learning behavior shall not compromise safety.", "UL 4600")
+    pas = _hit("S2", "Distributional shift monitoring detects drift of the deployed model.", "ISO PAS 8800")
+    over = Claim("UL 4600 requires that post-deployment changes to machine learning behavior shall not compromise safety.",
+                 ["S1", "S2"])
+    wrong = Claim("UL 4600 requires distributional shift monitoring to detect drift of the deployed model.", ["S2"])
+    ref = Claim("Drift monitoring is discussed in ISO PAS 8800 and detects drift of the deployed model.", ["S2"])
+    kept, dropped = verify([over, wrong, ref], [ul, pas], 0.5)
+    assert over in kept and over.citations == ["S1"]
+    assert wrong in dropped and wrong.note == "not supported by the document it names"
+    assert ref in kept                      # a name later in the sentence is only a reference
+
+
+def test_duplicate_sentences_merged():
+    h1 = _hit("S1", "Validation of the AI-based tool in accordance with Clause C.9 is recommended.", "TS 22440-1")
+    a = Claim("Validation of the AI-based tool in accordance with Clause C.9 is recommended.", ["S1"])
+    b = Claim("Validation of the AI-based tool in accordance with Clause C.9. is recommended", ["S1"])
+    kept, dropped = verify([a, b], [h1], 0.5)
+    assert kept == [a] and not dropped
+
+
+def test_front_matter_down_weighted(tmp_path, make_agent):
+    d = tmp_path / "c"
+    d.mkdir()
+    (d / "STD 7777.md").write_text(
+        "# 1 Scope\n\nThis standard covers monitoring of machine learning models in vehicles.\n\n"
+        "# 8 Field operation\n\nDeployed machine learning models shall be monitored for drift in the field.\n",
+        encoding="utf-8")
+    agent = make_agent(top_k=2)
+    agent.ingest([str(d)], log=lambda *_: None)
+    hits = agent.retriever.retrieve("monitoring of machine learning models")
+    assert hits[0].chunk.location.section.startswith("8 Field operation")

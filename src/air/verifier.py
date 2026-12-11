@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from .models import Claim, RetrievedChunk, doc_title
+from .models import Claim, RetrievedChunk, doc_title, name_tokens
 from .ollama_client import OllamaClient
 from .store import tokenize
 
@@ -72,6 +72,23 @@ def _evidence(h: RetrievedChunk) -> str:
     return f"{doc_title(loc.source_name)} {loc.section}\n{h.chunk.text}"
 
 
+def _subject_docs(text: str, hits: list[RetrievedChunk]) -> set[str]:
+    """Documents a sentence is *about*: named in its opening words ("UL 4600 requires ...").
+    A name later in the sentence ("... as discussed in ISO/PAS 8800") is only a reference."""
+    head = text[:45].upper().replace(" ", "")
+    out: set[str] = set()
+    for h in hits:
+        loc = h.chunk.location
+        if any(tok in head for tok in name_tokens(loc.source_name)):
+            out.add(loc.source_id)
+    return out
+
+
+def _same(a: str, b: str) -> bool:
+    ta, tb = set(tokenize(a)), set(tokenize(b))
+    return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.8
+
+
 def verify(claims: list[Claim], hits: list[RetrievedChunk], min_support: float,
            client: OllamaClient | None = None, llm_verify: bool = False) -> tuple[list[Claim], list[Claim]]:
     by_tag = {h.tag: h for h in hits}
@@ -104,8 +121,32 @@ def verify(claims: list[Claim], hits: list[RetrievedChunk], min_support: float,
                     evidence = "\n".join(_evidence(by_tag[t]) for t in tags)
                     c.note = "citation corrected"
 
+        # Attribution: "UL 4600 requires X" must be supported by UL 4600's own excerpts.
+        subject = _subject_docs(c.text, hits) if score >= min_support and valid else set()
+        if subject:
+            own = [t for t in valid if by_tag[t].chunk.location.source_id in subject]
+            own_score = support(c.text, "\n".join(_evidence(by_tag[t]) for t in own))[0] if own else 0.0
+            if own_score < min_support:  # look in the named document's other excerpts
+                cands = [h.tag for h in hits if h.chunk.location.source_id in subject]
+                if cands:
+                    alt = "\n".join(_evidence(by_tag[t]) for t in cands)
+                    if support(c.text, alt)[0] >= min_support:
+                        own = [t for t in cands if support(c.text, _evidence(by_tag[t]))[0] > 0] or cands
+                        own_score = support(c.text, "\n".join(_evidence(by_tag[t]) for t in own))[0]
+            if own_score >= min_support:
+                if set(own) != set(valid):
+                    c.note = c.note or "citations limited to the document named"
+                valid, score = own, own_score
+            else:
+                score, reason = 0.0, "not supported by the document it names"
+                c.note = ""
+
         c.citations, c.support_score = valid, round(score, 2)
         if score >= min_support and valid:
+            dup = next((k for k in kept if _same(k.text, c.text)), None)
+            if dup is not None:  # same point made twice: keep one, with both sets of citations
+                dup.citations = list(dict.fromkeys(dup.citations + valid))
+                continue
             if llm_verify and client is not None and not _llm_entails(client, c.text, evidence):
                 c.note = "rejected by LLM verification"
                 dropped.append(c)
