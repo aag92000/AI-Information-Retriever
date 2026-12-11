@@ -73,7 +73,7 @@ class Agent:
         q = question.upper().replace(" ", "")
         hits: set[str] = set()
         for src in self.store.sources():
-            stem = src["name"].rsplit(".", 1)[0]
+            stem = src["name"].rsplit(".", 1)[0] + " " + src["display"]
             for tok in set(_NAME_TOKEN.findall(stem)):
                 if tok.upper() in q and tok not in {"PDF", "DOCX", "FILE", "WORD", "DRAFT"}:
                     hits.add(src["source_id"])
@@ -102,7 +102,7 @@ class Agent:
 
         named = self.named_sources(question)
         wide = self.is_broad(question, named) if broad is None else broad
-        names = {s["source_id"]: s["name"] for s in self.store.sources()}
+        names = {s["source_id"]: s["display"] for s in self.store.sources()}
 
         t = time.time()
         searched: list[str] = [names[s] for s in named]
@@ -134,15 +134,27 @@ class Agent:
         order = list(dict.fromkeys(cited_tags))
         sources = [h for tag in order for h in hits if h.tag == tag]
         found = any(c.citations for c in kept)
+        # Broad mode: relevant passages from documents the answer left out, so they can still be checked.
+        used_docs = {h.chunk.location.source_id for h in sources}
+        unused: list = []
+        if wide:
+            for h in hits:
+                sid = h.chunk.location.source_id
+                if sid not in used_docs and all(u.chunk.location.source_id != sid for u in unused):
+                    unused.append(h)
         self._last_question = question
         return Answer(question, kept if found else [], sources if found else [], found, dropped,
-                      self.client.chat_model, timings, mode, searched, not_covered)
+                      self.client.chat_model, timings, mode, searched, not_covered,
+                      unused if found else [])
 
     def sources(self) -> list[dict]:
         return self.store.sources()
 
     def remove(self, key: str) -> int:
         return self.store.remove(key)
+
+    def rename(self, key: str, display_name: str | None) -> int:
+        return self.store.rename(key, display_name)
 
 
 def _fingerprint(target: str) -> str:

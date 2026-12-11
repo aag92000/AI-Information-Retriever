@@ -18,6 +18,7 @@
   .note { color: var(--muted); font-style: italic; }
   .sources { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; font-size: 14px; }
   .src { margin: 8px 0; } .src b { color: var(--accent); }
+  .grp { margin: 6px 0; } .grp ul { margin: 4px 0 8px; padding-left: 20px; }
   .quote { color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; margin-top: 3px; }
   .notfound { color: var(--warn); }
   .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
@@ -57,12 +58,18 @@ fetch('/api/sources').then(r => r.json()).then(s => {
 function render(d) {
   if (d.error) return `<div class="notfound">Error: ${esc(d.error)}</div>`;
   if (!d.found) return `<div class="notfound">${esc(d.answer)}</div>`;
-  let html = '<div>' + d.sentences.map(s => s.refs.length
+  const sent = s => s.refs.length
       ? esc(s.text) + s.refs.map(r => `<span class="ref">[${r}]</span>`).join('')
-      : `<span class="note">${esc(s.text)}</span>`).join(' ') + '</div>';
+      : `<span class="note">${esc(s.text)}</span>`;
+  let html = d.groups && d.groups.length
+    ? d.groups.map(g => `<div class="grp"><b>${esc(g.document)}</b><ul>` +
+        g.sentences.map(s => `<li>${sent(s)}</li>`).join('') + '</ul></div>').join('')
+    : '<div>' + d.sentences.map(sent).join(' ') + '</div>';
   html += '<div class="sources">' + d.sources.map(s =>
     `<div class="src"><b>[${s.n}]</b> ${esc(s.label)}${s.type === 'web' ? ` — <a href="${esc(s.uri)}" target="_blank" rel="noopener">open</a>` : ''}
      <div class="quote">“${esc(s.quote)}”</div></div>`).join('') + '</div>';
+  if (d.also_relevant && d.also_relevant.length) html += `<details><summary>${d.also_relevant.length} relevant passage(s) from documents not used in this answer</summary>` +
+    d.also_relevant.map(a => `<div class="src">${esc(a.label)}<div class="quote">“${esc(a.quote)}”</div></div>`).join('') + '</details>';
   if (d.removed.length) html += `<details><summary>${d.removed.length} statement(s) removed as unverifiable</summary>` +
     d.removed.map(r => `<div>• ${esc(r.text)} <i>(${esc(r.reason)})</i></div>`).join('') + '</details>';
   if (d.mode === 'broad' || (d.not_covered && d.not_covered.length)) {

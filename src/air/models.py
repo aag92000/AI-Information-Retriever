@@ -9,6 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+_EXTS = (".pdf", ".docx", ".pptx", ".md", ".markdown", ".txt", ".html", ".htm")
+
+
+def doc_title(name: str) -> str:
+    """Document name without a file extension, e.g. 'AMLAS v1.1.pdf' -> 'AMLAS v1.1'."""
+    return name[: -len(ext)] if (ext := next((e for e in _EXTS if name.lower().endswith(e)), "")) else name
+
 
 @dataclass(frozen=True)
 class Location:
@@ -76,3 +83,4 @@ class Answer:
     mode: str = "focused"                                  # focused | broad
     searched: list[str] = field(default_factory=list)      # documents searched (broad mode / named)
     not_covered: list[str] = field(default_factory=list)   # searched but nothing relevant found
+    unused: list[RetrievedChunk] = field(default_factory=list)  # relevant passages from documents the answer did not use

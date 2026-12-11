@@ -4,6 +4,7 @@
     air ingest <files|folders|urls>  add material to the index
     air sources                      list what is indexed
     air remove <name|id|uri>         drop a source
+    air rename <name|id> "UL 4600"   set the name shown in citations
     air ask "question"               one-shot question
     air chat                         interactive Q&A session
     air serve [--host 0.0.0.0]       local web UI (http://localhost:8765)
@@ -63,8 +64,15 @@ def cmd_sources(args) -> int:
         return 0
     for r in rows:
         when = datetime.fromtimestamp(r["indexed_at"]).strftime("%Y-%m-%d %H:%M")
-        print(f"{r['source_id']}  {r['source_type']:<5} {r['n_chunks']:>5} chunks  {when}  {r['name']}")
+        shown = r["display"] if r["display"] == r["name"] else f"{r['display']:<18} ({r['name']})"
+        print(f"{r['source_id']}  {r['source_type']:<5} {r['n_chunks']:>5} chunks  {when}  {shown}")
     return 0
+
+
+def cmd_rename(args) -> int:
+    n = _agent(args).rename(args.key, args.display_name)
+    print(f"Renamed {n} source(s)." if n else "No matching source. Use `air sources` to see ids and names.")
+    return 0 if n else 1
 
 
 def cmd_remove(args) -> int:
@@ -139,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--force", action="store_true", help="re-index even if unchanged")
     s.set_defaults(fn=cmd_ingest)
     sub.add_parser("sources").set_defaults(fn=cmd_sources)
+    s = sub.add_parser("rename", help='set the name shown in citations, e.g. air rename <id> "UL 4600"')
+    s.add_argument("key", help="source id, file name or path")
+    s.add_argument("display_name", nargs="?", default="", help="new name (omit to go back to the automatic one)")
+    s.set_defaults(fn=cmd_rename)
     s = sub.add_parser("remove")
     s.add_argument("key")
     s.set_defaults(fn=cmd_remove)

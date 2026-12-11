@@ -44,15 +44,18 @@ def main() -> int:
             t = time.time()
             d = to_dict(agent.ask(q, broad=flag))
             secs = time.time() - t
-            docs = sorted({s["source"].rsplit(".", 1)[0] for s in d["sources"]})
+            docs = sorted({s["source"] for s in d["sources"]})
             line = (f"{mode:<8} {secs:6.0f}s  docs cited: {len(docs)}  "
-                    f"kept: {len(d['sentences'])}  removed: {len(d['removed'])}")
+                    f"kept: {len(d['sentences'])}  removed: {len(d['removed'])}  "
+                    f"relevant-unused docs: {len(d['also_relevant'])}")
             print(f"{q[:60]:<60} | {line}")
             out += [f"### {mode} ({secs:.0f}s, {len(docs)} document(s) cited)", "", d["answer"], ""]
             for s in d["sources"]:
                 out.append(f"- [{s['n']}] {s['label']}")
             if d["not_covered"]:
                 out.append(f"- No relevant passages in: {'; '.join(d['not_covered'])}")
+            for a in d["also_relevant"]:
+                out.append(f"- relevant but not used: {a['label']}")
             for r in d["removed"]:
                 out.append(f"- removed: {r['text']} ({r['reason']})")
             out.append("")

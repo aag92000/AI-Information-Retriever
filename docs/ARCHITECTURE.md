@@ -134,13 +134,13 @@ flowchart TB
 | **Loaders** | Indexing | `loaders/` (`pdf`, `docx_loader`, `pptx_loader`, `web`, `text`) | Read each format and attach a location to every piece of text: page or slide, and section path. PDFs: bookmarks, clause numbers or styled headings; strips running headers and draft line numbers. | File / URL → `Block[]` (text, page, section) |
 | **Chunker** | Indexing | `chunking.py` | Merges and splits blocks into ~900-character chunks with overlap, on sentence boundaries, never across a page or section. | `Block[]` → `Chunk[]` with one `Location` each |
 | **Ollama client** | Indexing, Retrieve, Generate | `ollama_client.py` | Talks to the local Ollama server: embeddings (`/api/embed`, with nomic task prefixes) and chat (`/api/chat` with JSON-schema output). Gives clear errors if Ollama is not running or a model is missing. | Text → vectors; messages → JSON |
-| **Index store** | Indexing, Retrieve | `store.py` | Keeps sources, chunks, locations and vectors in one SQLite file; serves cosine-similarity and BM25 keyword search from memory. | Chunks + vectors → `data/index.sqlite`; query → ranked chunk ids |
+| **Index store** | Indexing, Retrieve | `store.py` | Keeps sources, chunks, locations and vectors in one SQLite file; serves cosine-similarity and BM25 keyword search from memory. Gives each document a short citation name ("ISO PAS 8800", "UL 4600"), overridable with `air rename`. | Chunks + vectors → `data/index.sqlite`; query → ranked chunk ids |
 | **Retriever** | Retrieve | `retriever.py` | Runs semantic and keyword search (top 20 each) and fuses them with Reciprocal Rank Fusion. Focused mode keeps the top 5 overall; broad mode keeps the top 2 from each relevant document (up to 8) and reports documents with nothing relevant. Can be restricted to named documents. | Question → `RetrievedChunk[]` with scores |
 | **Evidence gate** | Before Augment | `retriever.py` (`has_evidence`) | Answers "not found" without calling the LLM when no excerpt is close enough by meaning or by keywords. | Retrieved chunks → go / stop |
 | **Prompt builder** | Augment | `generator.py` (`build_context`, `SYSTEM_PROMPT`, `BROAD_RULES`) | Tags each excerpt `[S1]…[Sn]` with its location label and wraps them in the grounding rules. In broad mode, groups excerpts under a heading per document and adds rules: cover each document by name, then compare only where excerpts from each document support it. | Chunks + question → prompt |
 | **Generator** | Generate | `generator.py` (`generate`) | Calls the chat model with a JSON schema so every sentence comes back with the excerpt tags it used; parses tags the model put inline. | Prompt → `Claim[]` (sentence + citations) |
 | **Verifier** | After Generate | `verifier.py` | Checks each sentence against the text it cites (plus that excerpt's document name and section): valid tag, every number present, enough content words present. Corrects a wrong citation (to one excerpt, or a pair for comparisons) or removes the sentence; optional second LLM check (`--strict`). | `Claim[]` → kept and removed claims |
-| **Renderer** | Present | `render.py` | Numbers the cited sources `[1]`, `[2]`…, picks the best-matching quote from each excerpt, lists removed statements, and formats text (CLI) or JSON (web UI). | `Answer` → text / JSON |
+| **Renderer** | Present | `render.py` | Numbers the cited sources `[1]`, `[2]`…, picks the best-matching quote from each excerpt, lists removed statements, and formats text (CLI) or JSON (web UI). In broad mode, groups sentences under the document they cite ("UL 4600: …", then "Across documents") and lists relevant passages from documents the answer did not use. | `Answer` → text / JSON |
 | **Ollama server** (external) | Indexing, Retrieve, Generate | Ollama app on the laptop | Runs `nomic-embed-text` for embeddings and `llama3.2:3b` for answers, locally. | HTTP requests → vectors / text |
 
 ### 3.2 Technology choices
@@ -239,6 +239,10 @@ excerpt so you can check it at a glance. Web sources include the URL.
 | Embedding model changed | Agent refuses to mix vector spaces and asks for `--force` re-ingest |
 | Cross-document question answered from one document | Broad mode: per-document retrieval, grouped prompt, "no relevant passages in …" note |
 | Correct sentence removed because it names its standard ("PAS 8800 requires …") | Verifier evidence includes the document name and section; generic comparison words ignored |
+| Answer does not say which standard says what | Short document names in the prompt and citations; broad answers grouped by document |
+| Model skips a document it was given | "Also relevant, not used in this answer" list with location and quote |
+| Tags like "(S2)", empty "( )" or the standard's own reference numbers ([7]) in the answer | Removed from the model output; reference numbers stripped from excerpts before prompting |
+| Unverified claim attached to a "not covered" note ("…do not say X, but they do require Y") | Notes containing a contrast word are verified like any other sentence |
 
 ## 6. Limits and possible extensions
 

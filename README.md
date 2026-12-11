@@ -58,6 +58,7 @@ air ask "What is the unit test coverage target?" --show-removed
 air serve                   # web UI at http://localhost:8765
 air serve --host 0.0.0.0    # also reachable from a tablet on your Wi-Fi
 air remove project_plan.docx
+air rename <id> "UL 4600"   # name shown in citations (standards get one automatically)
 ```
 
 **Questions across several documents** ("How do the standards treat data quality?",

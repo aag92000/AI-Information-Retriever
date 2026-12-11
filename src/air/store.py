@@ -33,6 +33,27 @@ being it its this that these those there their they them he she his her we our y
 done can could should would may might must shall will which who whom what when where why how all any each both
 few more most other some such only own same so than too very just about into over under again further once also""".split())
 
+_STD_ID = re.compile(
+    r"\b(?:ISO|IEC|UL|TS|TR|PAS|EN|SAE|IEEE|BS|DO|ARP)(?:[\s/_-]+(?:IEC|ISO|TS|TR|PAS))*[\s/_-]*\d{3,5}(?:-\d+)?",
+    re.I)
+
+
+def short_name(filename: str) -> str:
+    """Readable document name for citations: 'ISO PAS 8800 DPAS ballot - N137.pdf' -> 'ISO PAS 8800',
+    'UL4600 Machine learning.pdf' -> 'UL 4600', 'AMLAS v1.1.pdf' -> 'AMLAS v1.1'."""
+    stem = filename.rsplit(".", 1)[0]
+    ids = _STD_ID.findall(stem)
+    if ids:
+        n = re.sub(r"[\s_-]+", " ", max(ids, key=len)).strip()
+        n = re.sub(r"(?<=\d) (?=\d)", "-", n)                  # '22440 1' -> '22440-1'
+        n = re.sub(r"(?i)^(ISO) (IEC)\b", r"\1/\2", n)
+        return re.sub(r"(?<=[A-Za-z])(?=\d)", " ", n).upper().replace("ISO/IEC", "ISO/IEC")
+    if len(filename) <= 40:
+        return filename
+    first = re.split(r"\s+-\s+", stem)[0].strip()
+    return first if len(first) <= 40 else first[:39].rstrip() + "…"
+
+
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.\-][a-z0-9]+)*")
 
 
@@ -53,6 +74,9 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.executescript(_SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(sources)")}
+        if "display_name" not in cols:  # indexes built by v0.1
+            self.db.execute("ALTER TABLE sources ADD COLUMN display_name TEXT")
         self._cache: Optional[tuple] = None
 
     # -- writes --------------------------------------------------------------
@@ -65,8 +89,12 @@ class Store:
         with self.db:
             self.db.execute("DELETE FROM chunks WHERE source_id=?", (source_id,))
             self.db.execute("DELETE FROM sources WHERE source_id=?", (source_id,))
-            self.db.execute("INSERT INTO sources VALUES (?,?,?,?,?,?,?,?)",
-                            (source_id, name, source_type, uri, fingerprint, len(chunks), time.time(), embed_model))
+            old = self.db.execute("SELECT display_name FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            self.db.execute("DELETE FROM sources WHERE source_id=?", (source_id,))
+            self.db.execute("INSERT INTO sources (source_id, name, source_type, uri, fingerprint, n_chunks, "
+                            "indexed_at, embed_model, display_name) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (source_id, name, source_type, uri, fingerprint, len(chunks), time.time(), embed_model,
+                             old[0] if old else None))
             self.db.executemany(
                 "INSERT INTO chunks VALUES (?,?,?,?,?,?,?)",
                 [(c.chunk_id, source_id, c.ordinal, c.text, c.location.page, c.location.section,
@@ -86,10 +114,26 @@ class Store:
 
     # -- reads ---------------------------------------------------------------
     def sources(self) -> list[dict]:
-        cur = self.db.execute("SELECT source_id, name, source_type, uri, n_chunks, indexed_at, embed_model "
-                              "FROM sources ORDER BY name")
+        cur = self.db.execute("SELECT source_id, name, source_type, uri, n_chunks, indexed_at, embed_model, "
+                              "display_name FROM sources ORDER BY name")
         cols = [d[0] for d in cur.description]
-        return [dict(zip(cols, r)) for r in cur.fetchall()]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        # automatic short names; fall back to the file stem where two files would share one
+        auto = {r["source_id"]: short_name(r["name"]) for r in rows}
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[auto[r["source_id"]]] = counts.get(auto[r["source_id"]], 0) + 1
+        for r in rows:
+            a = auto[r["source_id"]]
+            r["display"] = r["display_name"] or (a if counts[a] == 1 else r["name"].rsplit(".", 1)[0])
+        return rows
+
+    def rename(self, key: str, display_name: str | None) -> int:
+        with self.db:
+            n = self.db.execute("UPDATE sources SET display_name=? WHERE source_id=? OR name=? OR uri=?",
+                                (display_name or None, key, key, key)).rowcount
+        self._cache = None
+        return n
 
     def embed_models(self) -> set[str]:
         return {r[0] for r in self.db.execute("SELECT DISTINCT embed_model FROM sources")}
@@ -97,6 +141,7 @@ class Store:
     def _load(self):
         if self._cache is not None:
             return self._cache
+        display = {r["source_id"]: r["display"] for r in self.sources()}
         rows = self.db.execute(
             "SELECT c.chunk_id, c.ordinal, c.text, c.page, c.section, c.embedding, "
             "s.source_id, s.name, s.source_type, s.uri FROM chunks c JOIN sources s USING(source_id) "
@@ -104,7 +149,7 @@ class Store:
         chunks: list[Chunk] = []
         vecs = []
         for cid, ordn, text, page, section, emb, sid, name, stype, uri in rows:
-            chunks.append(Chunk(cid, text, Location(sid, name, stype, uri, page, section or ""), ordn))
+            chunks.append(Chunk(cid, text, Location(sid, display[sid], stype, uri, page, section or ""), ordn))
             vecs.append(np.frombuffer(emb, dtype=np.float32))
         if chunks:
             mat = np.vstack(vecs)

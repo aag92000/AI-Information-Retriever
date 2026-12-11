@@ -69,7 +69,7 @@ class Retriever:
         if self.store.count() == 0:
             return Retrieval([])
         dense, lex, sids = self._scores(query)
-        names = {s["source_id"]: s["name"] for s in self.store.sources()}
+        names = {s["source_id"]: s["display"] for s in self.store.sources()}
         wanted = [sid for sid in names if not sources or sid in sources]
 
         per_doc: list[tuple[float, str, list[RetrievedChunk]]] = []

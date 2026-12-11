@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import re
 
-from .models import Claim, RetrievedChunk
+from .models import Claim, RetrievedChunk, doc_title
 from .ollama_client import OllamaClient
 from .store import tokenize
 
 _GAP = re.compile(r"\b(excerpts?|documents?|sources?|provided (text|material))\b.*\b(do(es)? not|don't|doesn't|no information|not (mention|specif|cover|state|include))", re.I)
+# "The documents do not cover X, but they do say Y": the second half is a claim, so verify it.
+_CONTRAST = re.compile(r"\b(but|however|although|though|while|whereas|yet|instead)\b", re.I)
 _NUM = re.compile(r"(?<![A-Za-z])\d+(?:[.,]\d+)*")
 # Words a cross-document answer uses that never appear in the excerpts themselves.
 _GENERIC = {"standard", "document", "both", "each", "either", "neither", "across", "overall",
@@ -67,7 +69,7 @@ def _evidence(h: RetrievedChunk) -> str:
     so "ISO PAS 8800 requires ..." or "Clause 8.5.2 states ..." can be verified.
     (The page number is left out so it cannot vouch for a number in the claim.)"""
     loc = h.chunk.location
-    return f"{loc.source_name.rsplit('.', 1)[0]} {loc.section}\n{h.chunk.text}"
+    return f"{doc_title(loc.source_name)} {loc.section}\n{h.chunk.text}"
 
 
 def verify(claims: list[Claim], hits: list[RetrievedChunk], min_support: float,
@@ -76,7 +78,7 @@ def verify(claims: list[Claim], hits: list[RetrievedChunk], min_support: float,
     kept: list[Claim] = []
     dropped: list[Claim] = []
     for c in claims:
-        if _GAP.search(c.text) and len(c.text) < 220:
+        if _GAP.search(c.text) and len(c.text) < 180 and not _CONTRAST.search(c.text):
             # "The documents do not specify X" is a statement about absence,
             # not a fact to verify; keep it, but without a citation.
             c.citations, c.supported, c.note = [], True, "coverage note"
