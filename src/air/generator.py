@@ -74,6 +74,14 @@ def _for_prompt(text: str) -> str:
     return re.sub(r"\s{2,}", " ", _BIB_REF.sub("", text))
 
 
+SIMPLE_PROMPT = """You summarise excerpts that are grouped by document.
+For EACH document heading, write one sentence stating what that document's excerpts say that
+is relevant to the question. Start the sentence with the document's name exactly as written in
+its heading, and list the tags of the excerpts you used. Use only the excerpts. Write complete
+sentences and do not copy reference numbers such as [7]. If a document's excerpts say nothing
+relevant, skip that document."""
+
+
 def doc_name(h: RetrievedChunk) -> str:
     return doc_title(h.chunk.location.source_name)
 
@@ -98,9 +106,11 @@ def build_context(hits: list[RetrievedChunk], grouped: bool = False) -> str:
 
 
 def generate(client: OllamaClient, question: str, hits: list[RetrievedChunk], broad: bool = False,
-             max_sentences: int = 6, num_ctx: int | None = None) -> list[Claim]:
-    context = build_context(hits, grouped=broad)
-    system = SYSTEM_PROMPT.format(max_sentences=max_sentences) + (BROAD_RULES if broad else "")
+             max_sentences: int = 6, num_ctx: int | None = None, simple: bool = False) -> list[Claim]:
+    """simple=True: a plainer one-sentence-per-document instruction, used as a retry when
+    a small model declines to answer a cross-document question despite relevant excerpts."""
+    context = build_context(hits, grouped=broad or simple)
+    system = SIMPLE_PROMPT if simple else SYSTEM_PROMPT.format(max_sentences=max_sentences) + (BROAD_RULES if broad else "")
     user = (f"Excerpts:\n\n{context}\n\n---\nQuestion: {question}\n\n"
             "Reply as JSON: {\"answerable\": true|false, \"sentences\": [{\"text\": \"...\", \"sources\": [\"S1\"]}]}")
     data = client.chat_json(

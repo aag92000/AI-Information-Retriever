@@ -30,12 +30,16 @@ def _groups(ans: Answer, sentences: list[dict]) -> list[dict]:
     buckets: dict[str, list[dict]] = {}
     for c, s in zip(ans.claims, sentences):
         docs = list(dict.fromkeys(doc_of[t] for t in c.citations if t in doc_of))
-        key = docs[0] if len(docs) == 1 else (ACROSS if docs else NOTES)
+        if c.group:                                     # overview: grouped by theme
+            key = c.group
+        else:
+            key = docs[0] if len(docs) == 1 else (ACROSS if docs else NOTES)
         if key not in buckets:
             buckets[key] = []
             order.append(key)
         buckets[key].append(s)
-    order.sort(key=lambda k: (k == NOTES, k == ACROSS))      # documents first, then comparisons, then notes
+    if ans.mode != "overview":
+        order.sort(key=lambda k: (k == NOTES, k == ACROSS))  # documents first, then comparisons, then notes
     return [{"document": k, "sentences": buckets[k]} for k in order]
 
 
@@ -54,7 +58,7 @@ def to_dict(ans: Answer) -> dict:
             "page": loc.page, "section": loc.section, "label": loc.label(),
             "quote": best_quote(h, claims), "relevance": round(h.dense, 2),
         })
-    groups = _groups(ans, sentences) if ans.found and ans.mode == "broad" else []
+    groups = _groups(ans, sentences) if ans.found and ans.mode in ("broad", "overview") else []
 
     def line(s):
         return s["text"] + "".join(f" [{r}]" for r in s["refs"])
@@ -74,6 +78,7 @@ def to_dict(ans: Answer) -> dict:
         "model": ans.model, "timings": ans.timings,
         "mode": ans.mode, "searched": ans.searched,
         "not_covered": [doc_title(n) for n in ans.not_covered],
+        "notes": ans.notes, "fallback": ans.fallback,
     }
 
 
@@ -85,10 +90,28 @@ def to_text(ans: Answer, show_removed: bool = False) -> str:
         refs = "".join(f"[{r}]" for r in s["refs"])
         return f"{s['text']} {refs}".rstrip() if refs else f"({s['text']})"
 
+    for n in d["notes"]:
+        lines.append(f"Note: {n}")
+    if d["notes"]:
+        lines.append("")
     if not d["found"]:
-        lines.append(NOT_FOUND)
+        if d["fallback"]:
+            lines.append("The model could not compose an answer that passed verification. "
+                         "The most relevant passage from each document:")
+            for a in d["also_relevant"]:
+                lines.append(f"- {a['label']}")
+                lines.append(f"    \"{a['quote']}\"")
+        else:
+            lines.append(NOT_FOUND)
     else:
-        if d["groups"]:
+        if d["mode"] == "overview":
+            lines.append("Common themes, found from each document's clause structure. Each line gives where the")
+            lines.append("document covers the theme; [n] is a representative passage from that clause.")
+            lines.append("")
+            for k, g in enumerate(d["groups"], start=1):
+                lines.append(f"{k}. {g['document']}")
+                lines.extend(f"   - {fmt(s)}" for s in g["sentences"])
+        elif d["groups"]:
             for g in d["groups"]:
                 lines.append(f"{g['document']}:")
                 lines.extend(f"  - {fmt(s)}" for s in g["sentences"])
@@ -100,21 +123,27 @@ def to_text(ans: Answer, show_removed: bool = False) -> str:
             lines.append(f"    \"{s['quote']}\"")
             if s["type"] == "web":
                 lines.append(f"    {s['uri']}")
-        if d["also_relevant"]:
+        if d["also_relevant"] and d["found"]:
             lines += ["", "Also relevant, not used in this answer", "--------------------------------------"]
             for a in d["also_relevant"]:
                 lines.append(f"- {a['label']}")
                 lines.append(f"    \"{a['quote']}\"")
-    if d["mode"] == "broad" or d["not_covered"]:
+    if d["mode"] in ("broad", "overview") or d["not_covered"]:
         lines.append("")
         n = len(d["searched"])
-        lines.append(f"(Cross-document question: searched {n} document(s) separately."
-                     if d["mode"] == "broad" else "(Searched only the document(s) named in the question.")
+        lines.append({"broad": f"(Cross-document question: searched {n} document(s) separately.",
+                      "overview": f"(Overview of {n} document(s) from their outlines.",
+                      }.get(d["mode"], "(Searched only the document(s) named in the question."))
         if d["not_covered"]:
-            lines.append(" No relevant passages in: " + "; ".join(d["not_covered"]) + ")")
+            lines.append((" No shared theme found in: " if d["mode"] == "overview" else " No relevant passages in: ")
+                         + "; ".join(d["not_covered"]) + ")")
         else:
             lines[-1] += ")"
+        if d["mode"] == "overview" and d["found"]:
+            lines.append("(For detail on one theme, ask about it directly, e.g. \"How do the standards treat "
+                         + d["groups"][0]["document"].lower() + "?\")")
     if d["removed"]:
+        show_removed = show_removed or not d["found"]     # always explain an empty answer
         lines.append("")
         lines.append(f"({len(d['removed'])} statement(s) removed because they could not be verified against the sources"
                      + (")" if not show_removed else "):"))

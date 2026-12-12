@@ -68,6 +68,12 @@ each one by name. Force it with `air ask "..." --broad` (or `--focused`), `/broa
 `air chat`, or the selector in the web UI. Naming one document ("What does UL 4600
 require ...") searches only that document. Broad answers take longer on CPU (larger prompt).
 
+**Questions about the documents as a whole** ("What are the common themes across UL 4600,
+TS 22440 and PAS 8800?") use *overview* mode: themes are found from each document's clause
+structure and every line cites the clause, pages and a representative passage. Force it with
+`--overview`, or cycle modes with `/mode` in `air chat`. A slip in a document number
+("TS22400") is tolerated and the assumption is stated.
+
 To compare both modes on your own questions: `python scripts/compare_modes.py [questions.txt]`.
 
 Re-running `air ingest` on a folder only re-indexes files that changed.

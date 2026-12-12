@@ -138,6 +138,7 @@ flowchart TB
 | **Retriever** | Retrieve | `retriever.py` | Runs semantic and keyword search (top 20 each) and fuses them with Reciprocal Rank Fusion. Focused mode keeps the top 5 overall; broad mode keeps the top 2 from each relevant document (up to 8) and reports documents with nothing relevant. Can be restricted to named documents. | Question → `RetrievedChunk[]` with scores |
 | **Evidence gate** | Before Augment | `retriever.py` (`has_evidence`) | Answers "not found" without calling the LLM when no excerpt is close enough by meaning or by keywords. | Retrieved chunks → go / stop |
 | **Prompt builder** | Augment | `generator.py` (`build_context`, `SYSTEM_PROMPT`, `BROAD_RULES`) | Tags each excerpt `[S1]…[Sn]` with its location label and wraps them in the grounding rules. In broad mode, groups excerpts under a heading per document and adds rules: cover each document by name, then compare only where excerpts from each document support it. | Chunks + question → prompt |
+| **Overview builder** | Augment + Generate (overview mode) | `overview.py` | Builds each document's outline (main clauses, page ranges, sub-clause titles, first words of untitled clauses), asks the model for shared themes citing outline entries, checks each citation, and attaches the best passage per theme and document. | Question + documents → themes × documents with clauses, pages and passages |
 | **Generator** | Generate | `generator.py` (`generate`) | Calls the chat model with a JSON schema so every sentence comes back with the excerpt tags it used; parses tags the model put inline. | Prompt → `Claim[]` (sentence + citations) |
 | **Verifier** | After Generate | `verifier.py` | Checks each sentence against the text it cites (plus that excerpt's document name and section): valid tag, every number present, enough content words present. Corrects a wrong citation (to one excerpt, or a pair for comparisons) or removes the sentence; optional second LLM check (`--strict`). | `Claim[]` → kept and removed claims |
 | **Renderer** | Present | `render.py` | Numbers the cited sources `[1]`, `[2]`…, picks the best-matching quote from each excerpt, lists removed statements, and formats text (CLI) or JSON (web UI). In broad mode, groups sentences under the document they cite ("UL 4600: …", then "Across documents") and lists relevant passages from documents the answer did not use. | `Answer` → text / JSON |
@@ -180,6 +181,7 @@ Two modes, chosen per question (`broad_mode = "auto"`), or forced with `--broad`
 |------|-----------|-------------------|--------|
 | Focused | A specific question ("what does clause 8.5.2 require?") | Top 5 excerpts overall | ~1,500 tokens, up to 6 sentences |
 | Broad | The question spans documents: words such as *standards, documents, compare, across, differ, both*, or two or more documents named | Up to 2 relevant excerpts **from each document**, taken best-document-first, up to 8 | ~3,000 tokens grouped by document, up to 10 sentences, context 6,144 |
+| Overview | The question is about the documents as a whole: *common themes, in common, overview, similarities, key topics, big picture* | Each document's **outline** (main clauses / stages, page ranges, sub-clause titles) built from the index; then one passage per theme and document | ~1,600–2,500 tokens of outlines; the model names shared themes and cites outline entries |
 
 Why broad mode exists: with one global top 5, a cross-standard question is answered from
 whichever document is largest or repeats the question's wording most. Measured on the
@@ -187,9 +189,21 @@ five-document index (PAS 8800, TR 5469, TS 22440, UL 4600, AMLAS), keyword searc
 all top-5 excerpts for "monitoring after deployment" in PAS 8800 and all of them for
 "safety case" in AMLAS; UL 4600's post-deployment clause did not reach the top 20.
 
+**Overview mode (themes).** Themes live in a document's structure, not in a few paragraphs,
+so retrieval-based modes cannot answer "what are the common themes across X, Y and Z".
+Overview mode builds an outline of each document from the clause paths already in the
+index (no re-ingest), asks the model for themes shared by at least two documents, each
+citing outline entries, and checks every citation: the entry must exist and a distinctive
+word of the theme must appear in its titles or in at least two of its passages. For each
+theme and document it then picks the best passage inside the cited clause, so every line
+has a page, section and quote. If no theme survives the checks, the question is answered
+in broad mode instead (and the answer says so).
+
 **Named documents.** If the question names a document (by a number such as 8800, 4600,
 5469 or 22440, or an acronym such as AMLAS), only that document is searched; two or more
-named documents trigger broad mode over just those documents.
+named documents trigger broad mode over just those documents. A one-digit slip is
+tolerated ("TS22400" is taken to mean TS 22440-1, and the answer states the assumption),
+and a referenced standard that is not indexed ("ISO 26262") is reported as not searched.
 
 ### 4.3 Evidence gate (F6)
 If no excerpt passes a minimum semantic similarity and none has a meaningful keyword
@@ -246,6 +260,10 @@ excerpt so you can check it at a glance. Web sources include the URL.
 | Sentence names one standard but cites another as well, or cites the wrong one | Attribution check: a sentence opening with a document's name must be supported by that document's excerpts; extra citations are trimmed, unsupported ones removed |
 | The same point stated twice | Near-duplicate sentences are merged (citations combined) |
 | Scope, Introduction, abbreviations or cover pages chosen as a document's "best" passage | Front matter is down-weighted in retrieval and left out of the "also relevant" list |
+| "Common themes" question answered "not found" (needs whole-document view) | Overview mode from document outlines |
+| Typo in a document number in the question ("TS22400") silently drops that document | One-digit tolerance with the assumption stated; unindexed standards reported |
+| Model declines a cross-document question despite relevant excerpts | One retry with a simpler one-sentence-per-document prompt; if still nothing, the best passage of each document is shown instead of an empty answer |
+| Clause numbered only ("8.5.1") on an early page treated as front matter | Clause-number pattern accepts a bare number; values such as "0.01" are not clause numbers |
 | Paraphrase that overstates the clause passes the word-overlap check | Known limit of the lexical verifier; use `--strict` (LLM entailment check) for high-stakes answers |
 
 ## 6. Limits and possible extensions

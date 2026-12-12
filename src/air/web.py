@@ -41,11 +41,12 @@ def serve(agent: Agent, host: str = "127.0.0.1", port: int = 8765) -> None:
                 n = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(n) or b"{}")
                 q = body.get("question", "").strip()
-                broad = body.get("broad")  # true / false / null (auto)
+                broad = body.get("broad")  # true / false / null (auto); older clients
+                mode = body.get("mode") if body.get("mode") in ("broad", "overview", "focused") else None
                 if not q:
                     return self._json(400, {"error": "empty question"})
                 with lock:
-                    ans = agent.ask(q, broad=broad if isinstance(broad, bool) else None)
+                    ans = agent.ask(q, broad=broad if isinstance(broad, bool) else None, mode=mode)
                 self._json(200, to_dict(ans))
             except Exception as e:
                 self._json(500, {"error": str(e)})

@@ -43,6 +43,7 @@
     <select id="mode" title="How to search">
       <option value="auto">Auto</option>
       <option value="broad">Across documents</option>
+      <option value="overview">Themes overview</option>
       <option value="focused">Best match</option>
     </select>
     <button id="b">Ask</button>
@@ -55,26 +56,39 @@ fetch('/api/sources').then(r => r.json()).then(s => {
   document.getElementById('sub').textContent = `${s.length} source(s) indexed. Answers come only from these documents, with page and section for every statement.`;
 }).catch(() => {});
 
+function removedHtml(d) {
+  return d.removed && d.removed.length ? `<details><summary>${d.removed.length} statement(s) removed as unverifiable</summary>` +
+    d.removed.map(r => `<div>• ${esc(r.text)} <i>(${esc(r.reason)})</i></div>`).join('') + '</details>' : '';
+}
+
 function render(d) {
   if (d.error) return `<div class="notfound">Error: ${esc(d.error)}</div>`;
-  if (!d.found) return `<div class="notfound">${esc(d.answer)}</div>`;
+  const notes = (d.notes || []).map(n => `<div class="meta">Note: ${esc(n)}</div>`).join('');
+  if (!d.found) {
+    if (d.fallback) return notes + `<div class="notfound">The model could not compose an answer that passed verification. The most relevant passage from each document:</div>` +
+      d.also_relevant.map(a => `<div class="src">${esc(a.label)}<div class="quote">“${esc(a.quote)}”</div></div>`).join('') + removedHtml(d);
+    return notes + `<div class="notfound">${esc(d.answer)}</div>` + removedHtml(d);
+  }
   const sent = s => s.refs.length
       ? esc(s.text) + s.refs.map(r => `<span class="ref">[${r}]</span>`).join('')
       : `<span class="note">${esc(s.text)}</span>`;
-  let html = d.groups && d.groups.length
+  let html = notes + (d.mode === 'overview' ? '<div class="meta">Common themes, found from each document\'s clause structure; [n] is a representative passage.</div>' : '') +
+    (d.groups && d.groups.length
     ? d.groups.map(g => `<div class="grp"><b>${esc(g.document)}</b><ul>` +
         g.sentences.map(s => `<li>${sent(s)}</li>`).join('') + '</ul></div>').join('')
-    : '<div>' + d.sentences.map(sent).join(' ') + '</div>';
+    : '<div>' + d.sentences.map(sent).join(' ') + '</div>');
   html += '<div class="sources">' + d.sources.map(s =>
     `<div class="src"><b>[${s.n}]</b> ${esc(s.label)}${s.type === 'web' ? ` — <a href="${esc(s.uri)}" target="_blank" rel="noopener">open</a>` : ''}
      <div class="quote">“${esc(s.quote)}”</div></div>`).join('') + '</div>';
-  if (d.also_relevant && d.also_relevant.length) html += `<details><summary>${d.also_relevant.length} relevant passage(s) from documents not used in this answer</summary>` +
+  if (d.also_relevant && d.also_relevant.length && d.found) html += `<details><summary>${d.also_relevant.length} relevant passage(s) from documents not used in this answer</summary>` +
     d.also_relevant.map(a => `<div class="src">${esc(a.label)}<div class="quote">“${esc(a.quote)}”</div></div>`).join('') + '</details>';
   if (d.removed.length) html += `<details><summary>${d.removed.length} statement(s) removed as unverifiable</summary>` +
     d.removed.map(r => `<div>• ${esc(r.text)} <i>(${esc(r.reason)})</i></div>`).join('') + '</details>';
-  if (d.mode === 'broad' || (d.not_covered && d.not_covered.length)) {
-    html += `<div class="meta">${d.mode === 'broad' ? `Cross-document: searched ${d.searched.length} document(s) separately.` : 'Searched only the named document(s).'}` +
-      (d.not_covered.length ? ` No relevant passages in: ${d.not_covered.map(esc).join('; ')}.` : '') + '</div>';
+  if (d.mode === 'broad' || d.mode === 'overview' || (d.not_covered && d.not_covered.length)) {
+    const head = {broad: `Cross-document: searched ${d.searched.length} document(s) separately.`,
+                  overview: `Overview of ${d.searched.length} document(s) from their outlines.`}[d.mode] || 'Searched only the named document(s).';
+    html += `<div class="meta">${head}` + (d.not_covered.length ? (d.mode === 'overview' ? ' No shared theme found in: ' : ' No relevant passages in: ')
+      + `${d.not_covered.map(esc).join('; ')}.` : '') + '</div>';
   }
   const t = d.timings || {};
   html += `<div class="meta">${esc(d.model)} · retrieve ${t.retrieve_s ?? 0}s · generate ${t.generate_s ?? 0}s · verify ${t.verify_s ?? 0}s</div>`;
@@ -89,7 +103,7 @@ f.addEventListener('submit', async e => {
   log.appendChild(turn); turn.scrollIntoView({behavior: 'smooth'});
   q.value = ''; b.disabled = true;
   try {
-    const r = await fetch('/api/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, broad: {auto: null, broad: true, focused: false}[document.getElementById('mode').value]})});
+    const r = await fetch('/api/ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, mode: {auto: null, broad: 'broad', overview: 'overview', focused: 'focused'}[document.getElementById('mode').value]})});
     turn.querySelector('.a').outerHTML = render(await r.json());
   } catch (err) {
     turn.querySelector('.a').outerHTML = `<div class="notfound">Error: ${esc(err)}</div>`;

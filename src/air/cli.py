@@ -81,12 +81,20 @@ def cmd_remove(args) -> int:
     return 0 if n else 1
 
 
-def _broad_flag(args):
-    return True if getattr(args, "broad", False) else (False if getattr(args, "focused", False) else None)
+def _mode_flag(args):
+    for m in ("overview", "broad", "focused"):
+        if getattr(args, m, False):
+            return m
+    return None
+
+
+MODES = [None, "broad", "overview", "focused"]
+MODE_TEXT = {None: "auto (chosen from the question)", "broad": "cross-document (every question)",
+             "overview": "themes overview (every question)", "focused": "best match only"}
 
 
 def cmd_ask(args) -> int:
-    ans = _agent(args).ask(args.question, broad=_broad_flag(args))
+    ans = _agent(args).ask(args.question, mode=_mode_flag(args))
     print(json.dumps(to_dict(ans), indent=2) if args.json else to_text(ans, args.show_removed))
     return 0
 
@@ -96,10 +104,9 @@ def cmd_chat(args) -> int:
     n = agent.store.count()
     print(f"AI Information Retriever  |  model {agent.client.chat_model}  |  {n} chunks indexed")
     print("Ask a question. Commands: /sources, /removed (toggle), "
-          "/broad (cycle auto -> on -> off), /quit\n")
+          "/mode (cycle auto -> cross-document -> themes overview -> best match), /quit\n")
     show_removed = False
-    broad_states = [None, True, False]
-    broad = _broad_flag(args)
+    mode = _mode_flag(args)
     while True:
         try:
             q = input("You> ").strip()
@@ -113,10 +120,9 @@ def cmd_chat(args) -> int:
         if q == "/sources":
             cmd_sources(args)
             continue
-        if q == "/broad":
-            broad = broad_states[(broad_states.index(broad) + 1) % 3]
-            print("Cross-document mode: " + {None: "auto (detected from the question)",
-                                              True: "on (every question)", False: "off"}[broad])
+        if q in ("/mode", "/broad"):
+            mode = MODES[(MODES.index(mode) + 1) % len(MODES)]
+            print("Mode: " + MODE_TEXT[mode])
             continue
         if q == "/removed":
             show_removed = not show_removed
@@ -124,7 +130,7 @@ def cmd_chat(args) -> int:
             continue
         try:
             print("...thinking (CPU models can take a little while)")
-            print(to_text(agent.ask(q, broad=broad), show_removed) + "\n")
+            print(to_text(agent.ask(q, mode=mode), show_removed) + "\n")
         except (OllamaError, RuntimeError) as e:
             print(f"Error: {e}\n")
 
@@ -161,13 +167,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--strict", action="store_true", help="extra LLM verification pass (slower)")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--broad", action="store_true", help="force cross-document mode")
+    g.add_argument("--overview", action="store_true", help="force themes overview (from document outlines)")
     g.add_argument("--focused", action="store_true", help="force single best-match mode")
     s.set_defaults(fn=cmd_ask)
     s = sub.add_parser("chat")
     s.add_argument("--strict", action="store_true")
     g = s.add_mutually_exclusive_group()
-    g.add_argument("--broad", action="store_true", help="start with cross-document mode on")
-    g.add_argument("--focused", action="store_true", help="start with cross-document mode off")
+    g.add_argument("--broad", action="store_true", help="start in cross-document mode")
+    g.add_argument("--overview", action="store_true", help="start in themes overview mode")
+    g.add_argument("--focused", action="store_true", help="start in best-match mode")
     s.set_defaults(fn=cmd_chat)
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to allow other devices on your Wi-Fi")

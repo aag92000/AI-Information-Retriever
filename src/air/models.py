@@ -24,7 +24,8 @@ def name_tokens(name: str) -> set[str]:
     return {t.upper() for t in _NAME_TOKEN.findall(name) if t.upper() not in {"PDF", "DOCX", "FILE", "WORD", "DRAFT"}}
 
 
-_CLAUSE_START = re.compile(r"^(\d+|[A-Z])(\.\d+)*\s|^(annex|appendix|stage|activity)\b", re.I)
+# A clause number ("8.5.1", "G.7", "4 Scope"); "0.01" or "01.2" are values, not clauses.
+_CLAUSE_START = re.compile(r"^([1-9]\d{0,2}|[A-Z])(\.(0|[1-9]\d{0,2}))*(\s|$)|^(annex|appendix|stage|activity)\b", re.I)
 
 
 def is_front_matter(section: str, page: Optional[int] = None, source_type: str = "") -> bool:
@@ -101,6 +102,7 @@ class Claim:
     supported: bool = False
     support_score: float = 0.0
     note: str = ""
+    group: str = ""          # overview mode: the theme this line belongs to
 
 
 @dataclass
@@ -116,3 +118,5 @@ class Answer:
     searched: list[str] = field(default_factory=list)      # documents searched (broad mode / named)
     not_covered: list[str] = field(default_factory=list)   # searched but nothing relevant found
     unused: list[RetrievedChunk] = field(default_factory=list)  # relevant passages from documents the answer did not use
+    notes: list[str] = field(default_factory=list)       # assumptions and explanations shown with the answer
+    fallback: bool = False                              # model gave no verified answer; passages shown instead

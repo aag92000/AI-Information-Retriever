@@ -23,7 +23,7 @@ import pymupdf
 from . import Block, LoadedSource, SectionStack, source_id_for
 
 # "8.5.1.2 Title", "3.3.6", "G.7.4 Title" (needs at least one dot)
-_DOTTED = re.compile(r"^((?:\d+|[A-Z])(?:\.\d+)+)(?=\s|$)")
+_DOTTED = re.compile(r"^((?:[1-9]\d{0,2}|[A-Z])(?:\.(?:0|[1-9]\d{0,2}))+)(?=\s|$)")
 # "4 Requirements" (top-level clause; only trusted when styled as a heading)
 _TOP = re.compile(r"^(\d{1,2})\s+[A-Z][A-Za-z]")
 _ANNEX = re.compile(r"^(Annex|Appendix)\s+([A-Z])\b", re.I)
